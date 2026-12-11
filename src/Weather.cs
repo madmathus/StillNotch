@@ -27,6 +27,15 @@ namespace StillNotch
             internal string Place;
             internal string Temperature;
             internal string Condition;
+            internal List<ForecastDay> Forecast;
+        }
+
+        internal sealed class ForecastDay
+        {
+            internal DateTime Date;
+            internal string Condition;
+            internal string HighLow;
+            internal string RainChance;
         }
 
         private sealed class Location
@@ -61,7 +70,9 @@ namespace StillNotch
 
             Location location = zip == cachedZip ? cachedLocation : Find(zip);
             var query = string.Format(CultureInfo.InvariantCulture,
-                "https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&current=temperature_2m,weather_code&temperature_unit=fahrenheit",
+                "https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&current=temperature_2m,weather_code" +
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+                "&temperature_unit=fahrenheit&timezone=auto&forecast_days=3",
                 location.Latitude, location.Longitude);
             var reading = ParseReading(Json(query), location.Place);
             cachedZip = zip;
@@ -83,14 +94,57 @@ namespace StillNotch
             var current = (Dictionary<string, object>)response["current"];
             if (current["temperature_2m"] == null || current["weather_code"] == null)
                 throw new InvalidDataException("Weather data is incomplete.");
-            double temperature = Convert.ToDouble(current["temperature_2m"], CultureInfo.InvariantCulture);
             int code = Convert.ToInt32(current["weather_code"], CultureInfo.InvariantCulture);
             return new Reading
             {
                 Place = place,
-                Temperature = Math.Round(temperature).ToString(CultureInfo.CurrentCulture) + "�F",
-                Condition = Describe(code)
+                Temperature = Rounded(current["temperature_2m"]) + "�F",
+                Condition = Describe(code),
+                Forecast = ParseForecast(response)
             };
+        }
+
+        private static List<ForecastDay> ParseForecast(Dictionary<string, object> response)
+        {
+            var forecast = new List<ForecastDay>(3);
+            object raw;
+            if (!response.TryGetValue("daily", out raw))
+                return forecast;
+            var daily = raw as Dictionary<string, object>;
+            if (daily == null)
+                return forecast;
+
+            for (int i = 0; i < 3; i++)
+            {
+                DateTime date;
+                if (!DateTime.TryParseExact(DayValue(daily, "time", i) as string, "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out date))
+                    break;
+                object code = DayValue(daily, "weather_code", i);
+                object high = DayValue(daily, "temperature_2m_max", i);
+                object low = DayValue(daily, "temperature_2m_min", i);
+                object rain = DayValue(daily, "precipitation_probability_max", i);
+                forecast.Add(new ForecastDay
+                {
+                    Date = date,
+                    Condition = code == null ? "-" : Describe(Convert.ToInt32(code, CultureInfo.InvariantCulture)),
+                    HighLow = high == null || low == null ? "-" : Rounded(high) + "� / " + Rounded(low) + "�",
+                    RainChance = rain == null ? "-" : Rounded(rain) + "%"
+                });
+            }
+            return forecast;
+        }
+
+        private static object DayValue(Dictionary<string, object> daily, string key, int index)
+        {
+            object raw;
+            var values = daily.TryGetValue(key, out raw) ? raw as IList : null;
+            return values != null && index < values.Count ? values[index] : null;
+        }
+
+        private static string Rounded(object number)
+        {
+            return Math.Round(Convert.ToDouble(number, CultureInfo.InvariantCulture)).ToString(CultureInfo.CurrentCulture);
         }
 
         private static Location Find(string zip)

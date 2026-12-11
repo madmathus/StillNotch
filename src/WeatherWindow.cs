@@ -24,7 +24,9 @@ namespace StillNotch
         private readonly TextBlock place;
         private readonly TextBlock temperature;
         private readonly TextBlock status;
+        private readonly StackPanel stack;
         private readonly StackPanel details;
+        private readonly StackPanel forecast;
         private readonly TextBox zipBox;
         private readonly Button fetch;
         private readonly DispatcherTimer refresh;
@@ -50,7 +52,7 @@ namespace StillNotch
             weather = new Weather(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "StillNotch"));
             savedZip = performanceCheck ? "" : weather.SavedZip();
-            var stack = new StackPanel { Width = 186 };
+            stack = new StackPanel { Width = 186 };
             Content = new Border
             {
                 Background = Surface, BorderBrush = Edge, BorderThickness = new Thickness(1),
@@ -76,6 +78,8 @@ namespace StillNotch
             status = NotchWindow.Label("Enter a US ZIP code", 12, Muted, FontWeights.Normal);
             status.TextWrapping = TextWrapping.Wrap;
             details.Children.Add(status);
+            forecast = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+            details.Children.Add(forecast);
             var entry = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 7, 0, 0) };
             fetch = NotchWindow.MakeButton("Get weather", Request, Tile);
             fetch.Width = 87;
@@ -138,6 +142,7 @@ namespace StillNotch
         private void Toggle()
         {
             bool opening = details.Visibility != Visibility.Visible;
+            stack.Width = opening ? 302 : 186;
             details.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
             if (opening && !Weather.ValidZip(savedZip))
                 zipBox.Focus();
@@ -172,6 +177,7 @@ namespace StillNotch
                 temperature.Text = reading.Temperature;
                 status.Text = reading.Condition;
                 ToolTip = reading.Place + " � " + reading.Temperature + " � " + reading.Condition;
+                ShowForecast(reading);
             }
             catch (WebException ex)
             {
@@ -200,6 +206,49 @@ namespace StillNotch
                     zipBox.IsEnabled = true;
                 }
             }
+        }
+
+        private void ShowForecast(Weather.Reading reading)
+        {
+            forecast.Children.Clear();
+            forecast.Visibility = Visibility.Visible;
+            if (reading.Forecast.Count == 0)
+            {
+                forecast.Children.Add(NotchWindow.Label("Forecast unavailable", 12, Muted, FontWeights.Normal));
+                return;
+            }
+
+            forecast.Children.Add(ForecastRow("3-day forecast", "", "High / Low", "Rain", Muted, FontWeights.SemiBold));
+            for (int i = 0; i < reading.Forecast.Count; i++)
+            {
+                var day = reading.Forecast[i];
+                string label = i == 0 ? "Today" : i == 1 ? "Tomorrow" : day.Date.ToString("ddd");
+                forecast.Children.Add(ForecastRow(label, day.Condition, day.HighLow, day.RainChance, Ink, FontWeights.Normal));
+            }
+        }
+
+        private static Grid ForecastRow(string day, string conditions, string temperatures, string rain,
+            Brush color, FontWeight weight)
+        {
+            var row = new Grid { Height = 25 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(67) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(33) });
+            var labels = new[] { day, conditions, temperatures, rain };
+            for (int column = 0; column < labels.Length; column++)
+            {
+                var text = NotchWindow.Label(labels[column], 11, color, weight);
+                text.TextTrimming = TextTrimming.CharacterEllipsis;
+                if (column >= 2)
+                {
+                    text.TextAlignment = TextAlignment.Right;
+                    text.Margin = new Thickness(0, 0, 3, 0);
+                }
+                Grid.SetColumn(text, column);
+                row.Children.Add(text);
+            }
+            return row;
         }
     }
 }

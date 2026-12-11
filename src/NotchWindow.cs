@@ -322,15 +322,15 @@ namespace StillNotch
                     RefreshPill();
             }
 
-            bool fullscreen = Desktop.IsFullscreen(handle) && !performanceCheck;
-            if (fullscreen && IsVisible)
+            bool hideOverlays = Desktop.ShouldHideOverlays(handle) && !performanceCheck;
+            if (hideOverlays && IsVisible)
             {
                 if (expanded)
                     ChangeExpansion();
                 weatherWindow.Hide();
                 Hide();
             }
-            else if (!fullscreen && !IsVisible)
+            else if (!hideOverlays && !IsVisible)
             {
                 Show();
                 weatherWindow.Show();

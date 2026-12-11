@@ -1,10 +1,10 @@
 # StillNotch
 
-StillNotch is a compact Windows 11 desktop overlay. Click the clock pill or press **Ctrl + Alt + Space** to open the panel. Click outside or press Escape to collapse it. The pill hides while a fullscreen app is in the foreground.
+StillNotch is a compact Windows 11 desktop overlay. Click the clock pill or press **Ctrl + Alt + Space** to open the panel. Click outside or press Escape to collapse it. The pill and weather widget hide while a fullscreen app or a recognized windowed game is in the foreground. Windowed detection covers Roblox, Minecraft, several other common games, and most games in standard Steam library folders.
 
 - **Media** shows the current track, cover art, and playback progress when the player shares them with Windows. Hover over the progress line for elapsed and total time. The panel offers previous, play/pause, and next controls.
 - **Appearance** switches Windows and supported apps between dark and light mode and refreshes the primary and secondary taskbars. The Night light switch controls the Windows setting directly on supported configurations. Brightness adjusts the display with the notch when its hardware exposes brightness control. Volume adjusts the default Windows playback device.
-- **Weather** has a separate widget in the lower-right corner of the main display. Click it and enter a US ZIP code for current conditions. StillNotch saves the ZIP on the PC and sends it to [Zippopotam.us](https://www.zippopotam.us/) to find approximate coordinates. It sends those coordinates to [Open-Meteo](https://open-meteo.com/) for current weather. The widget refreshes a saved ZIP every 20 minutes while visible.
+- **Weather** has a separate widget in the lower-right corner of the main display. Click it for three days of conditions, highs, lows, and rain chances. Enter a US ZIP code for local conditions. StillNotch saves the ZIP on the PC and sends it to [Zippopotam.us](https://www.zippopotam.us/) to find approximate coordinates. It sends those coordinates to [Open-Meteo](https://open-meteo.com/) for weather. The widget refreshes a saved ZIP every 20 minutes while visible.
 - **Quick timer** offers 5, 15, and 25 minutes. The countdown takes the place of the clock and plays a Windows sound when it ends.
 
 ## Run it
