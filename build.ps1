@@ -39,6 +39,8 @@ $references = @(
     (Join-Path $wpf 'UIAutomationTypes.dll')
     (Join-Path $framework 'System.Web.Extensions.dll')
     (Join-Path $framework 'System.Xaml.dll')
+    (Join-Path $framework 'System.Management.dll')
+    (Join-Path $framework 'System.Windows.Forms.dll')
     (Join-Path $framework 'System.Runtime.dll')
     (Join-Path $framework 'System.Runtime.WindowsRuntime.dll')
     (Join-Path $winMetadata 'Windows.Foundation.winmd')

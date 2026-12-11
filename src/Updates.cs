@@ -132,11 +132,11 @@ namespace StillNotch
                         throw new IOException("StillNotch is still running.");
                 }
 
-                if (!MatchesDigest(payload, args[3]) ||
-                    AssemblyName.GetAssemblyName(payload).Version <= AssemblyName.GetAssemblyName(destination).Version)
+                if (!MatchesDigest(payload, args[3]))
                     throw new InvalidDataException("The update did not pass final verification.");
 
-                File.Replace(payload, destination, Path.Combine(folder, "Previous.exe"));
+                if (AssemblyName.GetAssemblyName(payload).Version > AssemblyName.GetAssemblyName(destination).Version)
+                    File.Replace(payload, destination, Path.Combine(folder, "Previous.exe"));
                 if (args.Length == 5 && args[4] == "--restart")
                     Process.Start(new ProcessStartInfo(destination) { UseShellExecute = true });
             }

@@ -7,6 +7,7 @@ on:
       - 'app.manifest'
       - 'build.ps1'
       - 'check-performance.ps1'
+      - 'check-updater.ps1'
       - '.github/workflows/release.yml'
   workflow_dispatch:
 
@@ -32,6 +33,9 @@ jobs:
       - name: Check collapsed idle memory and CPU
         shell: pwsh
         run: ./check-performance.ps1
+      - name: Test update from the published GitHub release
+        shell: pwsh
+        run: ./check-updater.ps1 -Repository $env:GITHUB_REPOSITORY
       - name: Publish the executable
         shell: pwsh
         env:

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -18,7 +19,8 @@ namespace StillNotch
         private const double SmallWidth = 154;
         private const double LargeWidth = 352;
         private const double SmallHeight = 38;
-        private const double LargeHeight = 382;
+        private const double LargeHeight = 407;
+        private const double WeatherHeight = 62;
 
         private static readonly Brush Ink = ColorBrush("#F4F4F1");
         private static readonly Brush Muted = ColorBrush("#B1B1BB");
@@ -42,7 +44,14 @@ namespace StillNotch
         private readonly TextBlock artist;
         private readonly Button play;
         private readonly TextBlock mode;
-        private readonly Button eveningButton;
+        private readonly LevelSlider brightnessSlider;
+        private readonly LevelSlider volumeSlider;
+        private readonly DispatcherTimer levelWrites;
+        private readonly Button weatherButton;
+        private readonly StackPanel weatherPanel;
+        private readonly TextBox weatherZip;
+        private readonly TextBlock weatherReading;
+        private readonly Button weatherLoad;
         private readonly ToggleButton nightLight;
         private readonly Border nightTrack;
         private readonly Ellipse nightThumb;
@@ -53,12 +62,17 @@ namespace StillNotch
         private readonly DispatcherTimer heartbeat;
         private readonly DispatcherTimer checkTimer;
         private readonly bool performanceCheck;
-        private readonly Evening evening = new Evening(System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StillNotch"));
+        private Weather weather;
+        private bool weatherBusy;
+        private bool levelsBusy;
+        private double? pendingBrightness;
+        private double? pendingVolume;
+        private string displayDevice;
+        private bool singleDisplay;
         private Media media;
         private Media.Track track;
         private DateTime? timerEnd;
-        private DateTime lastScheduleMinute;
+        private DateTime lastClockMinute;
         private DateTime lastMediaPoll;
         private bool timerDone;
         private bool expanded;
@@ -148,7 +162,7 @@ namespace StillNotch
                 MediaButton("?", "Next track", delegate { SendMedia(MediaAction.Next); }));
             playback.Margin = new Thickness(0, 2, 0, 0);
             mediaControls.Children.Add(playback);
-            progress = new WaveProgress { Height = 13, Visibility = Visibility.Hidden, Margin = new Thickness(2, 1, 2, 0) };
+            progress = new WaveProgress { Height = 19, Visibility = Visibility.Hidden, Margin = new Thickness(2, 1, 2, 0) };
             AutomationProperties.SetName(progress, "Playback progress");
             mediaControls.Children.Add(progress);
             controls.Children.Add(mediaCard);
@@ -158,10 +172,16 @@ namespace StillNotch
             controls.Children.Add(Row(
                 MakeButton("Dark", delegate { SetTheme(true); }, Tile),
                 MakeButton("Light", delegate { SetTheme(false); }, Tile)));
-            eveningButton = MakeButton("", ToggleEvening, Tile);
-            eveningButton.Margin = new Thickness(0, 5, 0, 0);
-            eveningButton.ToolTip = "Switches to dark at 9 PM and restores your prior theme at 7 AM.";
-            controls.Children.Add(eveningButton);
+            var levels = new UniformGrid { Rows = 1, Columns = 2, Margin = new Thickness(3, 8, 3, 1) };
+            brightnessSlider = new LevelSlider("Brightness", Ink, Muted) { Margin = new Thickness(0, 0, 8, 0) };
+            volumeSlider = new LevelSlider("Volume", Ink, Muted) { Margin = new Thickness(8, 0, 0, 0) };
+            levels.Children.Add(brightnessSlider);
+            levels.Children.Add(volumeSlider);
+            controls.Children.Add(levels);
+            levelWrites = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+            levelWrites.Tick += delegate { WriteLevels(); };
+            brightnessSlider.Adjusted += delegate(double level) { pendingBrightness = level; QueueLevels(); };
+            volumeSlider.Adjusted += delegate(double level) { pendingVolume = level; QueueLevels(); };
 
             var nightLabel = new DockPanel { LastChildFill = true };
             nightThumb = new Ellipse { Fill = Ink, Width = 10, Height = 10, Margin = new Thickness(2) };
@@ -198,11 +218,46 @@ namespace StillNotch
                 MakeButton("25 min", delegate { StartTimer(25); }, Tile),
                 clearTimer));
 
+            weatherPanel = new StackPanel { Margin = new Thickness(3, 5, 3, 0), Visibility = Visibility.Collapsed };
+            weatherReading = Label("", 12, Ink, FontWeights.SemiBold);
+            weatherReading.TextTrimming = TextTrimming.CharacterEllipsis;
+            weatherPanel.Children.Add(weatherReading);
+            var zipRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 0) };
+            weatherLoad = MakeButton("Get weather", LoadWeather, Tile);
+            weatherLoad.Width = 105;
+            DockPanel.SetDock(weatherLoad, Dock.Right);
+            zipRow.Children.Add(weatherLoad);
+            weatherZip = new TextBox
+            {
+                Height = 32, MaxLength = 5, Background = Tile, Foreground = Ink, BorderBrush = Edge,
+                CaretBrush = Ink, Padding = new Thickness(7, 0, 7, 0), VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            AutomationProperties.SetName(weatherZip, "US ZIP code");
+            weatherZip.ToolTip = "US ZIP code";
+            weatherZip.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter)
+                {
+                    LoadWeather();
+                    e.Handled = true;
+                }
+            };
+            zipRow.Children.Add(weatherZip);
+            weatherPanel.Children.Add(zipRow);
+            controls.Children.Add(weatherPanel);
+
             var footer = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 0) };
             var quit = MakeButton("Quit", Close, Clear);
             quit.Width = 48;
             DockPanel.SetDock(quit, Dock.Right);
             footer.Children.Add(quit);
+            weatherButton = MakeButton("Weather", ToggleWeather, Clear);
+            weatherButton.Width = 115;
+            weatherButton.ToolTip = "Current conditions";
+            AutomationProperties.SetName(weatherButton, "Weather");
+            DockPanel.SetDock(weatherButton, Dock.Right);
+            footer.Children.Add(weatherButton);
             update = MakeButton("Check for updates", UpdateClicked, Clear);
             update.Foreground = Muted;
             update.HorizontalContentAlignment = HorizontalAlignment.Left;
@@ -246,12 +301,12 @@ namespace StillNotch
             {
                 heartbeat.Stop();
                 checkTimer.Stop();
+                levelWrites.Stop();
                 if (shortcut)
                     Desktop.UnregisterShortcut(handle);
             };
 
             RefreshTimer();
-            RefreshEvening();
         }
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -283,11 +338,9 @@ namespace StillNotch
         {
             var now = DateTime.Now;
             var minute = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMinute));
-            if (minute != lastScheduleMinute)
+            if (minute != lastClockMinute)
             {
-                lastScheduleMinute = minute;
-                if (!performanceCheck)
-                    CheckEvening(now);
+                lastClockMinute = minute;
                 if (!timerEnd.HasValue && !timerDone)
                     RefreshPill();
             }
@@ -335,12 +388,16 @@ namespace StillNotch
                 RefreshTheme();
                 RefreshNightLight();
                 RefreshMedia();
+                brightnessSlider.ApplyTemplateStyle();
+                volumeSlider.ApplyTemplateStyle();
+                ReadLevels();
                 controls.Visibility = Visibility.Visible;
                 toggle.Focus();
             }
             else
             {
                 controls.Visibility = Visibility.Collapsed;
+                weatherPanel.Visibility = Visibility.Collapsed;
                 ShowTrack(null);
                 media.ReleaseArtwork();
             }
@@ -364,43 +421,6 @@ namespace StillNotch
             }
         }
 
-        private void CheckEvening(DateTime now)
-        {
-            try
-            {
-                evening.Check(now);
-                RefreshEvening();
-                if (expanded)
-                    RefreshTheme();
-            }
-            catch (Exception)
-            {
-                RefreshEvening();
-                mode.Text = "Theme unavailable";
-            }
-        }
-
-        private void ToggleEvening()
-        {
-            try
-            {
-                evening.Toggle(DateTime.Now);
-                RefreshTheme();
-            }
-            catch (Exception)
-            {
-                mode.Text = "Theme unavailable";
-            }
-            RefreshEvening();
-        }
-
-        private void RefreshEvening()
-        {
-            string status = evening.Enabled ? "On" : "Off";
-            eveningButton.Content = "Evening mode  �  " + status + "  �  9 PM-7 AM";
-            eveningButton.Foreground = evening.Enabled ? Accent : Ink;
-        }
-
         private void RefreshTheme()
         {
             try { mode.Text = Theme.Current(); }
@@ -409,7 +429,7 @@ namespace StillNotch
 
         private void SetTheme(bool dark)
         {
-            try { evening.ManualTheme(dark, DateTime.Now); RefreshTheme(); }
+            try { Theme.Set(dark); RefreshTheme(); }
             catch (Exception) { mode.Text = "Could not apply"; }
         }
 
@@ -433,6 +453,129 @@ namespace StillNotch
             nightTrack.Background = active ? Accent : Edge;
             nightThumb.HorizontalAlignment = active ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             nightThumb.Fill = active ? Surface : Ink;
+        }
+
+        private async void ReadLevels()
+        {
+            var screen = System.Windows.Forms.Screen.FromHandle(handle);
+            displayDevice = Brightness.MonitorInterface(screen.DeviceName);
+            singleDisplay = System.Windows.Forms.Screen.AllScreens.Length == 1;
+            IntPtr currentWindow = handle;
+            string device = displayDevice;
+            bool oneDisplay = singleDisplay;
+            var audio = Task.Run(() => ReadLevel(() => Volume.Read()));
+            var display = Task.Run(() => ReadLevel(() => Brightness.Read(currentWindow, device, oneDisplay)));
+            double? volume = await audio;
+            if (!closing && !levelsBusy && !pendingVolume.HasValue)
+                volumeSlider.ShowLevel(volume);
+            double? brightness = await display;
+            if (!closing && !levelsBusy && !pendingBrightness.HasValue)
+                brightnessSlider.ShowLevel(brightness);
+        }
+
+        private static double? ReadLevel(Func<double?> read)
+        {
+            try { return read(); }
+            catch (Exception) { return null; }
+        }
+
+        private void QueueLevels()
+        {
+            if (!levelsBusy && !closing)
+                levelWrites.Start();
+        }
+
+        private async void WriteLevels()
+        {
+            levelWrites.Stop();
+            levelsBusy = true;
+            double? volume = pendingVolume;
+            double? brightness = pendingBrightness;
+            pendingVolume = null;
+            pendingBrightness = null;
+
+            var audio = volume.HasValue ? Task.Run(() => ReadLevel(() =>
+            {
+                Volume.Set(volume.Value);
+                return volume;
+            })) : null;
+
+            IntPtr currentWindow = handle;
+            string device = displayDevice;
+            bool oneDisplay = singleDisplay;
+            var display = brightness.HasValue ? Task.Run(() => ReadLevel(() =>
+                Brightness.Set(currentWindow, device, oneDisplay, brightness.Value) ? brightness : null)) : null;
+
+            if (audio != null)
+            {
+                double? result = await audio;
+                if (!result.HasValue && !pendingVolume.HasValue && !closing)
+                    volumeSlider.ShowLevel(null);
+            }
+            if (display != null)
+            {
+                double? result = await display;
+                if (!result.HasValue && !pendingBrightness.HasValue && !closing)
+                    brightnessSlider.ShowLevel(null);
+            }
+            levelsBusy = false;
+            if (pendingVolume.HasValue || pendingBrightness.HasValue)
+                QueueLevels();
+        }
+
+        private void ToggleWeather()
+        {
+            bool open = weatherPanel.Visibility != Visibility.Visible;
+            weatherPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            Animate(FrameworkElement.HeightProperty, LargeHeight + (open ? WeatherHeight : 0));
+            if (!open)
+                return;
+            if (weather == null)
+            {
+                weather = new Weather(System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StillNotch"));
+                weatherZip.Text = weather.SavedZip();
+            }
+            if (Weather.ValidZip(weatherZip.Text))
+                LoadWeather();
+            else
+            {
+                weatherReading.Text = "Enter your US ZIP code";
+                weatherZip.Focus();
+            }
+        }
+
+        private async void LoadWeather()
+        {
+            if (weatherBusy || weather == null)
+                return;
+            string zip = weatherZip.Text.Trim();
+            if (!Weather.ValidZip(zip))
+            {
+                weatherReading.Text = "Enter a 5-digit US ZIP code";
+                return;
+            }
+
+            weatherBusy = true;
+            weatherZip.IsEnabled = false;
+            weatherLoad.IsEnabled = false;
+            weatherReading.Text = "Loading weather.";
+            try
+            {
+                var reading = await Task.Run(() => weather.Read(zip));
+                weatherReading.Text = reading.Place + "  �  " + reading.Temperature + "  �  " + reading.Condition;
+                weatherButton.Content = "Weather � " + reading.Temperature;
+            }
+            catch (Exception)
+            {
+                weatherReading.Text = "Weather unavailable � try again";
+            }
+            finally
+            {
+                weatherBusy = false;
+                weatherZip.IsEnabled = true;
+                weatherLoad.IsEnabled = true;
+            }
         }
 
         private async void RefreshMedia()
@@ -477,7 +620,12 @@ namespace StillNotch
             bool hasTimeline = track != null && track.Duration > TimeSpan.Zero;
             progress.Visibility = hasTimeline ? Visibility.Visible : Visibility.Hidden;
             if (hasTimeline)
-                progress.Fraction = track.FractionAt(DateTimeOffset.UtcNow);
+            {
+                double rate = track.Playing ? track.Rate / track.Duration.TotalSeconds : 0;
+                progress.Synchronize(track.FractionAt(DateTimeOffset.UtcNow), rate);
+            }
+            else
+                progress.Synchronize(0, 0);
         }
 
         private async void SendMedia(MediaAction action)
