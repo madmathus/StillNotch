@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -62,31 +63,46 @@ namespace StillNotch
             var query = string.Format(CultureInfo.InvariantCulture,
                 "https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&current=temperature_2m,weather_code&temperature_unit=fahrenheit",
                 location.Latitude, location.Longitude);
-            var response = Json(query);
-            var current = (Dictionary<string, object>)response["current"];
-            double temperature = Convert.ToDouble(current["temperature_2m"], CultureInfo.InvariantCulture);
-            int code = Convert.ToInt32(current["weather_code"], CultureInfo.InvariantCulture);
-            var reading = new Reading
-            {
-                Place = location.Place,
-                Temperature = Math.Round(temperature).ToString(CultureInfo.CurrentCulture) + "�F",
-                Condition = Describe(code)
-            };
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path, zip);
+            var reading = ParseReading(Json(query), location.Place);
             cachedZip = zip;
             cachedLocation = location;
             cachedReading = reading;
             expires = DateTime.UtcNow.AddMinutes(20);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, zip);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             return reading;
+        }
+
+        private static Reading ParseReading(Dictionary<string, object> response, string place)
+        {
+            var current = (Dictionary<string, object>)response["current"];
+            if (current["temperature_2m"] == null || current["weather_code"] == null)
+                throw new InvalidDataException("Weather data is incomplete.");
+            double temperature = Convert.ToDouble(current["temperature_2m"], CultureInfo.InvariantCulture);
+            int code = Convert.ToInt32(current["weather_code"], CultureInfo.InvariantCulture);
+            return new Reading
+            {
+                Place = place,
+                Temperature = Math.Round(temperature).ToString(CultureInfo.CurrentCulture) + "�F",
+                Condition = Describe(code)
+            };
         }
 
         private static Location Find(string zip)
         {
-            var response = Json("https://api.zippopotam.us/us/" + zip);
-            var places = (object[])response["places"];
-            if (places.Length == 0)
-                throw new InvalidDataException("ZIP code unavailable.");
+            return ParseLocation(Json("https://api.zippopotam.us/us/" + zip));
+        }
+
+        private static Location ParseLocation(Dictionary<string, object> response)
+        {
+            var places = response["places"] as IList;
+            if (places == null || places.Count == 0)
+                throw new InvalidDataException("ZIP code not found.");
             var place = (Dictionary<string, object>)places[0];
             return new Location
             {

@@ -20,7 +20,6 @@ namespace StillNotch
         private const double LargeWidth = 352;
         private const double SmallHeight = 38;
         private const double LargeHeight = 407;
-        private const double WeatherHeight = 62;
 
         private static readonly Brush Ink = ColorBrush("#F4F4F1");
         private static readonly Brush Muted = ColorBrush("#B1B1BB");
@@ -40,6 +39,7 @@ namespace StillNotch
         private readonly Border mediaCard;
         private readonly Border artworkShade;
         private readonly WaveProgress progress;
+        private readonly ToolTip progressTime;
         private readonly TextBlock title;
         private readonly TextBlock artist;
         private readonly Button play;
@@ -47,11 +47,6 @@ namespace StillNotch
         private readonly LevelSlider brightnessSlider;
         private readonly LevelSlider volumeSlider;
         private readonly DispatcherTimer levelWrites;
-        private readonly Button weatherButton;
-        private readonly StackPanel weatherPanel;
-        private readonly TextBox weatherZip;
-        private readonly TextBlock weatherReading;
-        private readonly Button weatherLoad;
         private readonly ToggleButton nightLight;
         private readonly Border nightTrack;
         private readonly Ellipse nightThumb;
@@ -62,8 +57,7 @@ namespace StillNotch
         private readonly DispatcherTimer heartbeat;
         private readonly DispatcherTimer checkTimer;
         private readonly bool performanceCheck;
-        private Weather weather;
-        private bool weatherBusy;
+        private WeatherWindow weatherWindow;
         private bool levelsBusy;
         private double? pendingBrightness;
         private double? pendingVolume;
@@ -164,6 +158,14 @@ namespace StillNotch
             mediaControls.Children.Add(playback);
             progress = new WaveProgress { Height = 19, Visibility = Visibility.Hidden, Margin = new Thickness(2, 1, 2, 0) };
             AutomationProperties.SetName(progress, "Playback progress");
+            progressTime = new ToolTip
+            {
+                Background = Surface, Foreground = Ink, BorderBrush = Edge,
+                Padding = new Thickness(7, 3, 7, 3)
+            };
+            progressTime.Opened += delegate { RefreshProgress(); };
+            progress.ToolTip = progressTime;
+            ToolTipService.SetInitialShowDelay(progress, 150);
             mediaControls.Children.Add(progress);
             controls.Children.Add(mediaCard);
 
@@ -218,46 +220,11 @@ namespace StillNotch
                 MakeButton("25 min", delegate { StartTimer(25); }, Tile),
                 clearTimer));
 
-            weatherPanel = new StackPanel { Margin = new Thickness(3, 5, 3, 0), Visibility = Visibility.Collapsed };
-            weatherReading = Label("", 12, Ink, FontWeights.SemiBold);
-            weatherReading.TextTrimming = TextTrimming.CharacterEllipsis;
-            weatherPanel.Children.Add(weatherReading);
-            var zipRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 0) };
-            weatherLoad = MakeButton("Get weather", LoadWeather, Tile);
-            weatherLoad.Width = 105;
-            DockPanel.SetDock(weatherLoad, Dock.Right);
-            zipRow.Children.Add(weatherLoad);
-            weatherZip = new TextBox
-            {
-                Height = 32, MaxLength = 5, Background = Tile, Foreground = Ink, BorderBrush = Edge,
-                CaretBrush = Ink, Padding = new Thickness(7, 0, 7, 0), VerticalContentAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
-            };
-            AutomationProperties.SetName(weatherZip, "US ZIP code");
-            weatherZip.ToolTip = "US ZIP code";
-            weatherZip.KeyDown += delegate(object sender, KeyEventArgs e)
-            {
-                if (e.Key == Key.Enter)
-                {
-                    LoadWeather();
-                    e.Handled = true;
-                }
-            };
-            zipRow.Children.Add(weatherZip);
-            weatherPanel.Children.Add(zipRow);
-            controls.Children.Add(weatherPanel);
-
             var footer = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 0) };
             var quit = MakeButton("Quit", Close, Clear);
             quit.Width = 48;
             DockPanel.SetDock(quit, Dock.Right);
             footer.Children.Add(quit);
-            weatherButton = MakeButton("Weather", ToggleWeather, Clear);
-            weatherButton.Width = 115;
-            weatherButton.ToolTip = "Current conditions";
-            AutomationProperties.SetName(weatherButton, "Weather");
-            DockPanel.SetDock(weatherButton, Dock.Right);
-            footer.Children.Add(weatherButton);
             update = MakeButton("Check for updates", UpdateClicked, Clear);
             update.Foreground = Muted;
             update.HorizontalContentAlignment = HorizontalAlignment.Left;
@@ -278,6 +245,11 @@ namespace StillNotch
             checkTimer.Tick += delegate { Check(false); };
             Loaded += delegate
             {
+                if (weatherWindow == null)
+                {
+                    weatherWindow = new WeatherWindow(performanceCheck) { Owner = this };
+                    weatherWindow.Show();
+                }
                 Position();
                 Tick();
                 heartbeat.Start();
@@ -285,6 +257,7 @@ namespace StillNotch
                 {
                     checkTimer.Start();
                     Check(false);
+                    Task.Run(() => Theme.RefreshTaskbars());
                 }
             };
             SizeChanged += delegate { Position(); };
@@ -323,7 +296,11 @@ namespace StillNotch
         private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (message == 0x007e || message == 0x001a)
+            {
                 Position();
+                if (weatherWindow != null)
+                    weatherWindow.Place();
+            }
             if (message == Desktop.HotkeyMessage && wParam.ToInt32() == Desktop.ShortcutId && IsVisible)
             {
                 if (!expanded)
@@ -350,11 +327,13 @@ namespace StillNotch
             {
                 if (expanded)
                     ChangeExpansion();
+                weatherWindow.Hide();
                 Hide();
             }
             else if (!fullscreen && !IsVisible)
             {
                 Show();
+                weatherWindow.Show();
             }
 
             if (timerEnd.HasValue)
@@ -397,7 +376,7 @@ namespace StillNotch
             else
             {
                 controls.Visibility = Visibility.Collapsed;
-                weatherPanel.Visibility = Visibility.Collapsed;
+                progressTime.IsOpen = false;
                 ShowTrack(null);
                 media.ReleaseArtwork();
             }
@@ -523,61 +502,6 @@ namespace StillNotch
                 QueueLevels();
         }
 
-        private void ToggleWeather()
-        {
-            bool open = weatherPanel.Visibility != Visibility.Visible;
-            weatherPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            Animate(FrameworkElement.HeightProperty, LargeHeight + (open ? WeatherHeight : 0));
-            if (!open)
-                return;
-            if (weather == null)
-            {
-                weather = new Weather(System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StillNotch"));
-                weatherZip.Text = weather.SavedZip();
-            }
-            if (Weather.ValidZip(weatherZip.Text))
-                LoadWeather();
-            else
-            {
-                weatherReading.Text = "Enter your US ZIP code";
-                weatherZip.Focus();
-            }
-        }
-
-        private async void LoadWeather()
-        {
-            if (weatherBusy || weather == null)
-                return;
-            string zip = weatherZip.Text.Trim();
-            if (!Weather.ValidZip(zip))
-            {
-                weatherReading.Text = "Enter a 5-digit US ZIP code";
-                return;
-            }
-
-            weatherBusy = true;
-            weatherZip.IsEnabled = false;
-            weatherLoad.IsEnabled = false;
-            weatherReading.Text = "Loading weather.";
-            try
-            {
-                var reading = await Task.Run(() => weather.Read(zip));
-                weatherReading.Text = reading.Place + "  �  " + reading.Temperature + "  �  " + reading.Condition;
-                weatherButton.Content = "Weather � " + reading.Temperature;
-            }
-            catch (Exception)
-            {
-                weatherReading.Text = "Weather unavailable � try again";
-            }
-            finally
-            {
-                weatherBusy = false;
-                weatherZip.IsEnabled = true;
-                weatherLoad.IsEnabled = true;
-            }
-        }
-
         private async void RefreshMedia()
         {
             if (mediaBusy || commandBusy)
@@ -622,10 +546,24 @@ namespace StillNotch
             if (hasTimeline)
             {
                 double rate = track.Playing ? track.Rate / track.Duration.TotalSeconds : 0;
-                progress.Synchronize(track.FractionAt(DateTimeOffset.UtcNow), rate);
+                double fraction = track.FractionAt(DateTimeOffset.UtcNow);
+                progress.Synchronize(fraction, rate);
+                if (progressTime.IsOpen)
+                {
+                    var elapsed = TimeSpan.FromSeconds(track.Duration.TotalSeconds * fraction);
+                    progressTime.Content = TrackTime(elapsed) + " / " + TrackTime(track.Duration);
+                }
             }
             else
                 progress.Synchronize(0, 0);
+        }
+
+        private static string TrackTime(TimeSpan value)
+        {
+            return value.TotalHours < 1
+                ? value.ToString(@"m\:ss", CultureInfo.InvariantCulture)
+                : ((long)value.TotalHours).ToString(CultureInfo.InvariantCulture) +
+                    value.ToString(@"\:mm\:ss", CultureInfo.InvariantCulture);
         }
 
         private async void SendMedia(MediaAction action)
@@ -777,7 +715,7 @@ namespace StillNotch
             return button;
         }
 
-        private static Button MakeButton(object content, Action action, Brush background)
+        internal static Button MakeButton(object content, Action action, Brush background)
         {
             var button = new Button
             {
@@ -814,7 +752,7 @@ namespace StillNotch
             return template;
         }
 
-        private static TextBlock Label(string text, double size, Brush color, FontWeight weight)
+        internal static TextBlock Label(string text, double size, Brush color, FontWeight weight)
         {
             return new TextBlock
             {
@@ -823,7 +761,7 @@ namespace StillNotch
             };
         }
 
-        private static Brush ColorBrush(string value)
+        internal static Brush ColorBrush(string value)
         {
             var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
             brush.Freeze();

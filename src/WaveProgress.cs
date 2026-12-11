@@ -41,6 +41,7 @@ namespace StillNotch
 
         protected override void OnRender(DrawingContext dc)
         {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
             const double padding = 5;
             double width = ActualWidth - 2 * padding;
             if (width <= 0)

@@ -60,6 +60,24 @@ namespace StillNotch
             IntPtr result;
             SendMessageTimeout(new IntPtr(0xffff), 0x001a, IntPtr.Zero,
                 "ImmersiveColorSet", 0x0002, 100, out result);
+            RefreshTaskbars();
+        }
+
+        internal static void RefreshTaskbars()
+        {
+            RefreshTaskbarClass("Shell_TrayWnd");
+            RefreshTaskbarClass("Shell_SecondaryTrayWnd");
+        }
+
+        private static void RefreshTaskbarClass(string name)
+        {
+            IntPtr taskbar = IntPtr.Zero;
+            while ((taskbar = FindWindowEx(IntPtr.Zero, taskbar, name, null)) != IntPtr.Zero)
+            {
+                IntPtr result;
+                SendMessageTimeout(taskbar, 0x001a, IntPtr.Zero, "ImmersiveColorSet", 0x0002, 100, out result);
+                SendMessageTimeout(taskbar, 0x031a, IntPtr.Zero, null, 0x0002, 100, out result);
+            }
         }
 
         private static void Write(RegistryKey key, string name, int? value)
@@ -73,6 +91,8 @@ namespace StillNotch
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessageTimeout(IntPtr window, uint message,
             IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
     }
 }
 

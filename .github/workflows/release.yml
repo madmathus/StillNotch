@@ -8,6 +8,7 @@ on:
       - 'build.ps1'
       - 'check-performance.ps1'
       - 'check-updater.ps1'
+      - 'check-weather.ps1'
       - '.github/workflows/release.yml'
   workflow_dispatch:
 
@@ -36,6 +37,9 @@ jobs:
       - name: Test update from the published GitHub release
         shell: pwsh
         run: ./check-updater.ps1 -Repository $env:GITHUB_REPOSITORY
+      - name: Test ZIP and weather lookup
+        shell: powershell
+        run: ./check-weather.ps1 -Live
       - name: Publish the executable
         shell: pwsh
         env:
