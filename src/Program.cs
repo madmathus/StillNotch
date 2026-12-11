@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
 using System.Windows;
@@ -20,21 +19,19 @@ namespace StillNotch
                 return;
             }
 
+            bool performanceCheck = args.Length == 1 && args[0] == "--performance-check";
             bool firstInstance;
-            using (var instance = new Mutex(true, @"Local\StillNotch", out firstInstance))
+            string instanceName = performanceCheck ? @"Local\StillNotch.PerformanceCheck" : @"Local\StillNotch";
+            using (var instance = new Mutex(true, instanceName, out firstInstance))
             {
                 if (!firstInstance)
                     return;
 
-                Updates.CleanOldStages();
+                if (!performanceCheck)
+                    Updates.CleanOldStages();
                 var app = new Application();
-                app.Run(new NotchWindow());
+                app.Run(new NotchWindow(performanceCheck));
             }
-        }
-
-        internal static void Settings(string page)
-        {
-            Process.Start(new ProcessStartInfo("ms-settings:" + page) { UseShellExecute = true });
         }
     }
 }

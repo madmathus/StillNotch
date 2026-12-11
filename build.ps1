@@ -43,6 +43,7 @@ $references = @(
     (Join-Path $framework 'System.Runtime.WindowsRuntime.dll')
     (Join-Path $winMetadata 'Windows.Foundation.winmd')
     (Join-Path $winMetadata 'Windows.Media.winmd')
+    (Join-Path $winMetadata 'Windows.Storage.winmd')
 )
 $sources = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs').FullName
 try {

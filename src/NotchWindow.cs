@@ -18,7 +18,7 @@ namespace StillNotch
         private const double SmallWidth = 154;
         private const double LargeWidth = 352;
         private const double SmallHeight = 38;
-        private const double LargeHeight = 370;
+        private const double LargeHeight = 382;
 
         private static readonly Brush Ink = ColorBrush("#F4F4F1");
         private static readonly Brush Muted = ColorBrush("#B1B1BB");
@@ -35,19 +35,27 @@ namespace StillNotch
         private readonly StackPanel controls;
         private readonly TextBlock pillText;
         private readonly Ellipse pillDot;
+        private readonly Border mediaCard;
+        private readonly Border artworkShade;
+        private readonly WaveProgress progress;
         private readonly TextBlock title;
         private readonly TextBlock artist;
         private readonly Button play;
         private readonly TextBlock mode;
         private readonly Button eveningButton;
+        private readonly ToggleButton nightLight;
+        private readonly Border nightTrack;
+        private readonly Ellipse nightThumb;
+        private readonly TextBlock nightStatus;
         private readonly TextBlock timerText;
         private readonly Button clearTimer;
         private readonly Button update;
         private readonly DispatcherTimer heartbeat;
         private readonly DispatcherTimer checkTimer;
+        private readonly bool performanceCheck;
         private readonly Evening evening = new Evening(System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StillNotch"));
-        private readonly Media media = new Media();
+        private Media media;
         private Media.Track track;
         private DateTime? timerEnd;
         private DateTime lastScheduleMinute;
@@ -63,8 +71,11 @@ namespace StillNotch
         private IntPtr handle;
         private Updates.StagedUpdate ready;
 
-        internal NotchWindow()
+        internal NotchWindow() : this(false) { }
+
+        internal NotchWindow(bool performanceCheck)
         {
+            this.performanceCheck = performanceCheck;
             Title = "StillNotch";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -109,12 +120,21 @@ namespace StillNotch
             Grid.SetRow(controls, 1);
             layout.Children.Add(controls);
 
-            var mediaCard = new Border
+            mediaCard = new Border
             {
-                Background = Tile, CornerRadius = new CornerRadius(12), Padding = new Thickness(11, 8, 11, 5)
+                Background = Tile, CornerRadius = new CornerRadius(12)
             };
-            var mediaControls = new StackPanel();
-            mediaCard.Child = mediaControls;
+            var mediaLayout = new Grid();
+            mediaCard.Child = mediaLayout;
+            artworkShade = new Border
+            {
+                CornerRadius = mediaCard.CornerRadius, Visibility = Visibility.Collapsed,
+                Background = new LinearGradientBrush(Color.FromArgb(154, 10, 11, 16),
+                    Color.FromArgb(224, 10, 11, 16), 90)
+            };
+            mediaLayout.Children.Add(artworkShade);
+            var mediaControls = new StackPanel { Margin = new Thickness(11, 8, 11, 7) };
+            mediaLayout.Children.Add(mediaControls);
             title = Label("No track detected", 15, Ink, FontWeights.SemiBold);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             artist = Label("Media controls", 12, Muted, FontWeights.Normal);
@@ -128,6 +148,9 @@ namespace StillNotch
                 MediaButton("?", "Next track", delegate { SendMedia(MediaAction.Next); }));
             playback.Margin = new Thickness(0, 2, 0, 0);
             mediaControls.Children.Add(playback);
+            progress = new WaveProgress { Height = 13, Visibility = Visibility.Hidden, Margin = new Thickness(2, 1, 2, 0) };
+            AutomationProperties.SetName(progress, "Playback progress");
+            mediaControls.Children.Add(progress);
             controls.Children.Add(mediaCard);
 
             mode = Label("", 12, Accent, FontWeights.SemiBold);
@@ -137,13 +160,33 @@ namespace StillNotch
                 MakeButton("Light", delegate { SetTheme(false); }, Tile)));
             eveningButton = MakeButton("", ToggleEvening, Tile);
             eveningButton.Margin = new Thickness(0, 5, 0, 0);
-            eveningButton.ToolTip = "Switches to dark at 7 PM and restores your prior theme at 7 AM.";
+            eveningButton.ToolTip = "Switches to dark at 9 PM and restores your prior theme at 7 AM.";
             controls.Children.Add(eveningButton);
 
-            var settings = Row(
-                MakeButton("Night light ?", delegate { OpenSettings("nightlight"); }, Clear),
-                MakeButton("Colors ?", delegate { OpenSettings("colors"); }, Clear));
-            controls.Children.Add(settings);
+            var nightLabel = new DockPanel { LastChildFill = true };
+            nightThumb = new Ellipse { Fill = Ink, Width = 10, Height = 10, Margin = new Thickness(2) };
+            nightTrack = new Border
+            {
+                Width = 26, Height = 14, CornerRadius = new CornerRadius(7),
+                VerticalAlignment = VerticalAlignment.Center, Child = nightThumb
+            };
+            DockPanel.SetDock(nightTrack, Dock.Right);
+            nightLabel.Children.Add(nightTrack);
+            nightStatus = Label("", 12, Muted, FontWeights.Normal);
+            nightStatus.Margin = new Thickness(0, 0, 7, 0);
+            DockPanel.SetDock(nightStatus, Dock.Right);
+            nightLabel.Children.Add(nightStatus);
+            nightLabel.Children.Add(Label("Night light", 12, Ink, FontWeights.SemiBold));
+            nightLight = new ToggleButton
+            {
+                Content = nightLabel, Background = Tile, Height = 32,
+                Margin = new Thickness(0, 5, 0, 0), Padding = new Thickness(9, 0, 9, 0),
+                Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Template = ButtonTemplate(typeof(ToggleButton))
+            };
+            nightLight.Click += delegate { ToggleNightLight(); };
+            AutomationProperties.SetName(nightLight, "Night light");
+            controls.Children.Add(nightLight);
 
             timerText = Label("", 12, TimerAccent, FontWeights.SemiBold);
             controls.Children.Add(Heading("Quick timer", timerText));
@@ -170,7 +213,7 @@ namespace StillNotch
             {
                 handle = new WindowInteropHelper(this).Handle;
                 HwndSource.FromHwnd(handle).AddHook(WindowMessage);
-                shortcut = Desktop.RegisterShortcut(handle);
+                shortcut = !performanceCheck && Desktop.RegisterShortcut(handle);
                 toggle.ToolTip = shortcut ? "Open controls � Ctrl + Alt + Space" : "Open controls";
             };
 
@@ -180,10 +223,14 @@ namespace StillNotch
             checkTimer.Tick += delegate { Check(false); };
             Loaded += delegate
             {
+                Position();
                 Tick();
                 heartbeat.Start();
-                checkTimer.Start();
-                Check(false);
+                if (!performanceCheck)
+                {
+                    checkTimer.Start();
+                    Check(false);
+                }
             };
             SizeChanged += delegate { Position(); };
             Deactivated += delegate { if (expanded) ChangeExpansion(); };
@@ -220,6 +267,8 @@ namespace StillNotch
 
         private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (message == 0x007e || message == 0x001a)
+                Position();
             if (message == Desktop.HotkeyMessage && wParam.ToInt32() == Desktop.ShortcutId && IsVisible)
             {
                 if (!expanded)
@@ -237,10 +286,13 @@ namespace StillNotch
             if (minute != lastScheduleMinute)
             {
                 lastScheduleMinute = minute;
-                CheckEvening(now);
+                if (!performanceCheck)
+                    CheckEvening(now);
+                if (!timerEnd.HasValue && !timerDone)
+                    RefreshPill();
             }
 
-            bool fullscreen = Desktop.IsFullscreen(handle);
+            bool fullscreen = Desktop.IsFullscreen(handle) && !performanceCheck;
             if (fullscreen && IsVisible)
             {
                 if (expanded)
@@ -252,10 +304,14 @@ namespace StillNotch
                 Show();
             }
 
-            RefreshTimer();
-            Position();
-            if (expanded || DateTime.UtcNow - lastMediaPoll >= TimeSpan.FromSeconds(3))
-                RefreshMedia();
+            if (timerEnd.HasValue)
+                RefreshTimer();
+            if (expanded)
+            {
+                RefreshProgress();
+                if (DateTime.UtcNow - lastMediaPoll >= TimeSpan.FromSeconds(3))
+                    RefreshMedia();
+            }
         }
 
         private void Position()
@@ -274,7 +330,10 @@ namespace StillNotch
             AutomationProperties.SetName(toggle, expanded ? "Hide StillNotch controls" : "Show StillNotch controls");
             if (expanded)
             {
+                if (media == null)
+                    media = new Media();
                 RefreshTheme();
+                RefreshNightLight();
                 RefreshMedia();
                 controls.Visibility = Visibility.Visible;
                 toggle.Focus();
@@ -282,6 +341,8 @@ namespace StillNotch
             else
             {
                 controls.Visibility = Visibility.Collapsed;
+                ShowTrack(null);
+                media.ReleaseArtwork();
             }
 
             Animate(FrameworkElement.WidthProperty, expanded ? LargeWidth : SmallWidth);
@@ -336,7 +397,7 @@ namespace StillNotch
         private void RefreshEvening()
         {
             string status = evening.Enabled ? "On" : "Off";
-            eveningButton.Content = "Evening mode  �  " + status + "  �  7 PM-7 AM";
+            eveningButton.Content = "Evening mode  �  " + status + "  �  9 PM-7 AM";
             eveningButton.Foreground = evening.Enabled ? Accent : Ink;
         }
 
@@ -352,10 +413,26 @@ namespace StillNotch
             catch (Exception) { mode.Text = "Could not apply"; }
         }
 
-        private void OpenSettings(string page)
+        private void RefreshNightLight()
         {
-            try { Program.Settings(page); }
-            catch (Exception) { mode.Text = "Settings unavailable"; }
+            try { ShowNightLight(NightLight.Read()); }
+            catch (Exception) { ShowNightLight(null); }
+        }
+
+        private void ToggleNightLight()
+        {
+            try { ShowNightLight(NightLight.Toggle()); }
+            catch (Exception) { ShowNightLight(null); }
+        }
+
+        private void ShowNightLight(bool? enabled)
+        {
+            bool active = enabled == true;
+            nightLight.IsChecked = active;
+            nightStatus.Text = !enabled.HasValue ? "Unavailable" : active ? "On" : "Off";
+            nightTrack.Background = active ? Accent : Edge;
+            nightThumb.HorizontalAlignment = active ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            nightThumb.Fill = active ? Surface : Ink;
         }
 
         private async void RefreshMedia()
@@ -367,15 +444,40 @@ namespace StillNotch
             lastMediaPoll = DateTime.UtcNow;
             try
             {
-                track = await media.ReadAsync();
-                title.Text = track == null || string.IsNullOrWhiteSpace(track.Title) ? "No track detected" : track.Title;
-                title.ToolTip = track == null ? null : track.Title;
-                artist.Text = track == null || string.IsNullOrWhiteSpace(track.Artist) ? "Media controls" : track.Artist;
-                artist.ToolTip = track == null ? null : track.Artist;
-                play.Content = track != null && track.Playing ? "?" : "?";
-                RefreshPill();
+                var current = await media.ReadAsync();
+                if (expanded)
+                    ShowTrack(current);
+                else
+                    media.ReleaseArtwork();
             }
             finally { mediaBusy = false; }
+        }
+
+        private void ShowTrack(Media.Track current)
+        {
+            var previousArtwork = track == null ? null : track.Artwork;
+            track = current;
+            title.Text = track == null || string.IsNullOrWhiteSpace(track.Title) ? "No track detected" : track.Title;
+            title.ToolTip = track == null ? null : track.Title;
+            artist.Text = track == null || string.IsNullOrWhiteSpace(track.Artist) ? "Media controls" : track.Artist;
+            artist.ToolTip = track == null ? null : track.Artist;
+            play.Content = track != null && track.Playing ? "?" : "?";
+            var artwork = track == null ? null : track.Artwork;
+            if (artwork != previousArtwork)
+            {
+                mediaCard.Background = artwork == null ? Tile : new ImageBrush(artwork) { Stretch = Stretch.UniformToFill };
+                artworkShade.Visibility = artwork == null ? Visibility.Collapsed : Visibility.Visible;
+            }
+            RefreshProgress();
+            RefreshPill();
+        }
+
+        private void RefreshProgress()
+        {
+            bool hasTimeline = track != null && track.Duration > TimeSpan.Zero;
+            progress.Visibility = hasTimeline ? Visibility.Visible : Visibility.Hidden;
+            if (hasTimeline)
+                progress.Fraction = track.FractionAt(DateTimeOffset.UtcNow);
         }
 
         private async void SendMedia(MediaAction action)
@@ -386,7 +488,8 @@ namespace StillNotch
             commandBusy = true;
             try { await media.SendAsync(action); }
             finally { commandBusy = false; }
-            RefreshMedia();
+            if (expanded)
+                RefreshMedia();
         }
 
         private void StartTimer(int minutes)
@@ -536,6 +639,13 @@ namespace StillNotch
                 HorizontalContentAlignment = HorizontalAlignment.Center
             };
 
+            button.Template = ButtonTemplate(typeof(Button));
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private static ControlTemplate ButtonTemplate(Type target)
+        {
             var border = new FrameworkElementFactory(typeof(Border), "BackgroundBorder");
             border.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
             border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
@@ -546,16 +656,14 @@ namespace StillNotch
             presenter.SetValue(HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
             presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
             border.AppendChild(presenter);
-            var template = new ControlTemplate(typeof(Button)) { VisualTree = border };
+            var template = new ControlTemplate(target) { VisualTree = border };
             var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
             hover.Setters.Add(new Setter(Border.BackgroundProperty, Hover, "BackgroundBorder"));
             template.Triggers.Add(hover);
             var focus = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
             focus.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "BackgroundBorder"));
             template.Triggers.Add(focus);
-            button.Template = template;
-            button.Click += delegate { action(); };
-            return button;
+            return template;
         }
 
         private static TextBlock Label(string text, double size, Brush color, FontWeight weight)

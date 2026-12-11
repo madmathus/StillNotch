@@ -6,6 +6,7 @@ on:
       - 'src/**'
       - 'app.manifest'
       - 'build.ps1'
+      - 'check-performance.ps1'
       - '.github/workflows/release.yml'
   workflow_dispatch:
 
@@ -28,6 +29,9 @@ jobs:
       - name: Build Windows executable
         shell: pwsh
         run: ./build.ps1 -Version "1.0.$env:GITHUB_RUN_NUMBER" -Repository $env:GITHUB_REPOSITORY
+      - name: Check collapsed idle memory and CPU
+        shell: pwsh
+        run: ./check-performance.ps1
       - name: Publish the executable
         shell: pwsh
         env:

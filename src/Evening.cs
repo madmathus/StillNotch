@@ -90,7 +90,7 @@ namespace StillNotch
 
         internal static DateTime? NightAt(DateTime now)
         {
-            if (now.Hour >= 19)
+            if (now.Hour >= 21)
                 return now.Date;
             if (now.Hour < 7)
                 return now.Date.AddDays(-1);
