@@ -1,6 +1,11 @@
 # StillNotch
 
-StillNotch is a small Windows 11 desktop overlay. Click the black clock pill to switch Windows and supported apps between dark and light mode. The panel also opens Windows' Night light and color settings. Click outside or press Escape to collapse it.
+StillNotch is a compact Windows 11 desktop overlay. Click the clock pill or press **Ctrl + Alt + Space** to open the panel. Click outside or press Escape to collapse it. The pill hides while a fullscreen app is in the foreground.
+
+- **Media** shows the current track when Windows shares it and offers previous, play/pause, and next controls.
+- **Appearance** switches Windows and supported apps between dark and light mode and opens the Night light and color settings.
+- **Evening mode** is off by default. Turn it on to switch to dark at 7 PM local time and restore your previous appearance at 7 AM while StillNotch is running. A manual theme change in StillNotch takes precedence for the current evening.
+- **Quick timer** offers 5, 15, and 25 minutes. The countdown takes the place of the clock and plays a Windows sound when it ends.
 
 ## Run it
 

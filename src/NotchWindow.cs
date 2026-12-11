@@ -3,7 +3,9 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -13,30 +15,52 @@ namespace StillNotch
 {
     internal sealed class NotchWindow : Window
     {
-        private const double SmallWidth = 134;
-        private const double LargeWidth = 304;
-        private const double SmallHeight = 36;
-        private const double LargeHeight = 246;
+        private const double SmallWidth = 154;
+        private const double LargeWidth = 352;
+        private const double SmallHeight = 38;
+        private const double LargeHeight = 370;
 
-        private static readonly Brush Ink = ColorBrush("#F1F0EB");
-        private static readonly Brush Muted = ColorBrush("#AAA9A5");
+        private static readonly Brush Ink = ColorBrush("#F4F4F1");
+        private static readonly Brush Muted = ColorBrush("#B1B1BB");
         private static readonly Brush Accent = ColorBrush("#BAE7C7");
-        private static readonly Brush Surface = ColorBrush("#100F11");
-        private static readonly Brush Edge = ColorBrush("#353436");
-        private static readonly Brush Tile = ColorBrush("#222124");
-        private static readonly Brush Hover = ColorBrush("#343439");
+        private static readonly Brush TimerAccent = ColorBrush("#F1CB92");
+        private static readonly Brush Surface = ColorBrush("#101014");
+        private static readonly Brush Edge = ColorBrush("#35353E");
+        private static readonly Brush Tile = ColorBrush("#222229");
+        private static readonly Brush Hover = ColorBrush("#34343E");
         private static readonly Brush Clear = Brushes.Transparent;
 
         private readonly Border shell;
         private readonly Button toggle;
         private readonly StackPanel controls;
-        private readonly TextBlock clock;
+        private readonly TextBlock pillText;
+        private readonly Ellipse pillDot;
+        private readonly TextBlock title;
+        private readonly TextBlock artist;
+        private readonly Button play;
         private readonly TextBlock mode;
+        private readonly Button eveningButton;
+        private readonly TextBlock timerText;
+        private readonly Button clearTimer;
         private readonly Button update;
+        private readonly DispatcherTimer heartbeat;
         private readonly DispatcherTimer checkTimer;
-        private readonly DispatcherTimer clockTimer;
+        private readonly Evening evening = new Evening(System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StillNotch"));
+        private readonly Media media = new Media();
+        private Media.Track track;
+        private DateTime? timerEnd;
+        private DateTime lastScheduleMinute;
+        private DateTime lastMediaPoll;
+        private bool timerDone;
         private bool expanded;
+        private bool mediaBusy;
+        private bool commandBusy;
         private bool checking;
+        private bool updatePrompt;
+        private bool shortcut;
+        private bool closing;
+        private IntPtr handle;
         private Updates.StagedUpdate ready;
 
         internal NotchWindow()
@@ -55,31 +79,27 @@ namespace StillNotch
 
             shell = new Border
             {
-                Width = SmallWidth, Height = SmallHeight,
-                CornerRadius = new CornerRadius(18), Background = Surface,
-                BorderBrush = Edge, BorderThickness = new Thickness(1), ClipToBounds = true
+                Width = SmallWidth, Height = SmallHeight, CornerRadius = new CornerRadius(20),
+                Background = Surface, BorderBrush = Edge, BorderThickness = new Thickness(1), ClipToBounds = true
             };
             Content = shell;
-
             var layout = new Grid();
-            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
             layout.RowDefinitions.Add(new RowDefinition());
             shell.Child = layout;
 
-            var header = new StackPanel
-            {
-                Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center
-            };
-            header.Children.Add(new Ellipse
+            var header = new StackPanel { Orientation = Orientation.Horizontal };
+            pillDot = new Ellipse
             {
                 Width = 7, Height = 7, Fill = Accent, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 1, 8, 0)
-            });
-            clock = Label("", 13, Ink, FontWeights.SemiBold);
-            header.Children.Add(clock);
+            };
+            header.Children.Add(pillDot);
+            pillText = Label("", 13, Ink, FontWeights.SemiBold);
+            header.Children.Add(pillText);
             toggle = MakeButton(header, ChangeExpansion, Clear);
+            toggle.Height = 36;
             AutomationProperties.SetName(toggle, "Show StillNotch controls");
-            toggle.ToolTip = "Display controls";
             layout.Children.Add(toggle);
 
             controls = new StackPanel
@@ -89,40 +109,82 @@ namespace StillNotch
             Grid.SetRow(controls, 1);
             layout.Children.Add(controls);
 
-            var titleRow = new DockPanel { LastChildFill = true, Margin = new Thickness(2, 0, 2, 10) };
+            var mediaCard = new Border
+            {
+                Background = Tile, CornerRadius = new CornerRadius(12), Padding = new Thickness(11, 8, 11, 5)
+            };
+            var mediaControls = new StackPanel();
+            mediaCard.Child = mediaControls;
+            title = Label("No track detected", 15, Ink, FontWeights.SemiBold);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            artist = Label("Media controls", 12, Muted, FontWeights.Normal);
+            artist.TextTrimming = TextTrimming.CharacterEllipsis;
+            mediaControls.Children.Add(title);
+            mediaControls.Children.Add(artist);
+            play = MediaButton("?", "Play or pause", delegate { SendMedia(MediaAction.PlayPause); });
+            var playback = Row(
+                MediaButton("?", "Previous track", delegate { SendMedia(MediaAction.Previous); }),
+                play,
+                MediaButton("?", "Next track", delegate { SendMedia(MediaAction.Next); }));
+            playback.Margin = new Thickness(0, 2, 0, 0);
+            mediaControls.Children.Add(playback);
+            controls.Children.Add(mediaCard);
+
             mode = Label("", 12, Accent, FontWeights.SemiBold);
-            DockPanel.SetDock(mode, Dock.Right);
-            titleRow.Children.Add(mode);
-            titleRow.Children.Add(Label("Windows appearance", 15, Ink, FontWeights.SemiBold));
-            controls.Children.Add(titleRow);
+            controls.Children.Add(Heading("Appearance", mode));
+            controls.Children.Add(Row(
+                MakeButton("Dark", delegate { SetTheme(true); }, Tile),
+                MakeButton("Light", delegate { SetTheme(false); }, Tile)));
+            eveningButton = MakeButton("", ToggleEvening, Tile);
+            eveningButton.Margin = new Thickness(0, 5, 0, 0);
+            eveningButton.ToolTip = "Switches to dark at 7 PM and restores your prior theme at 7 AM.";
+            controls.Children.Add(eveningButton);
 
-            var themes = new UniformThemeRow();
-            themes.Children.Add(MakeButton("Dark", delegate { SetTheme(true); }, Tile));
-            var light = MakeButton("Light", delegate { SetTheme(false); }, Tile);
-            light.Margin = new Thickness(6, 0, 0, 0);
-            themes.Children.Add(light);
-            controls.Children.Add(themes);
-            controls.Children.Add(ActionRow("Night light settings", delegate { OpenSettings("nightlight"); }));
-            controls.Children.Add(ActionRow("Windows color settings", delegate { OpenSettings("colors"); }));
+            var settings = Row(
+                MakeButton("Night light ?", delegate { OpenSettings("nightlight"); }, Clear),
+                MakeButton("Colors ?", delegate { OpenSettings("colors"); }, Clear));
+            controls.Children.Add(settings);
 
-            var footer = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 8, 0, 0) };
+            timerText = Label("", 12, TimerAccent, FontWeights.SemiBold);
+            controls.Children.Add(Heading("Quick timer", timerText));
+            clearTimer = MakeButton("Clear", ClearTimer, Clear);
+            AutomationProperties.SetName(clearTimer, "Clear timer");
+            controls.Children.Add(Row(
+                MakeButton("5 min", delegate { StartTimer(5); }, Tile),
+                MakeButton("15 min", delegate { StartTimer(15); }, Tile),
+                MakeButton("25 min", delegate { StartTimer(25); }, Tile),
+                clearTimer));
+
+            var footer = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 0) };
             var quit = MakeButton("Quit", Close, Clear);
-            quit.Width = 54;
+            quit.Width = 48;
             DockPanel.SetDock(quit, Dock.Right);
             footer.Children.Add(quit);
             update = MakeButton("Check for updates", UpdateClicked, Clear);
             update.Foreground = Muted;
+            update.HorizontalContentAlignment = HorizontalAlignment.Left;
             footer.Children.Add(update);
             controls.Children.Add(footer);
 
-            TimeChanged(this, EventArgs.Empty);
-            clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-            clockTimer.Tick += TimeChanged;
-            clockTimer.Start();
+            SourceInitialized += delegate
+            {
+                handle = new WindowInteropHelper(this).Handle;
+                HwndSource.FromHwnd(handle).AddHook(WindowMessage);
+                shortcut = Desktop.RegisterShortcut(handle);
+                toggle.ToolTip = shortcut ? "Open controls � Ctrl + Alt + Space" : "Open controls";
+            };
+
+            heartbeat = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            heartbeat.Tick += delegate { Tick(); };
             checkTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(4) };
             checkTimer.Tick += delegate { Check(false); };
-            checkTimer.Start();
-            Loaded += delegate { Position(); Check(false); };
+            Loaded += delegate
+            {
+                Tick();
+                heartbeat.Start();
+                checkTimer.Start();
+                Check(false);
+            };
             SizeChanged += delegate { Position(); };
             Deactivated += delegate { if (expanded) ChangeExpansion(); };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e)
@@ -133,7 +195,16 @@ namespace StillNotch
                     e.Handled = true;
                 }
             };
-            Closed += delegate { clockTimer.Stop(); checkTimer.Stop(); };
+            Closed += delegate
+            {
+                heartbeat.Stop();
+                checkTimer.Stop();
+                if (shortcut)
+                    Desktop.UnregisterShortcut(handle);
+            };
+
+            RefreshTimer();
+            RefreshEvening();
         }
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -143,23 +214,48 @@ namespace StillNotch
                 try { ready.Start(false); }
                 catch (Exception) { }
             }
+            closing = true;
             base.OnClosing(e);
         }
 
-        private sealed class UniformThemeRow : System.Windows.Controls.Primitives.UniformGrid
+        private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            internal UniformThemeRow()
+            if (message == Desktop.HotkeyMessage && wParam.ToInt32() == Desktop.ShortcutId && IsVisible)
             {
-                Rows = 1;
-                Columns = 2;
-                Height = 34;
+                if (!expanded)
+                    Activate();
+                ChangeExpansion();
+                handled = true;
             }
+            return IntPtr.Zero;
         }
 
-        private void TimeChanged(object sender, EventArgs args)
+        private void Tick()
         {
-            clock.Text = DateTime.Now.ToString("h:mm tt", CultureInfo.CurrentCulture);
+            var now = DateTime.Now;
+            var minute = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMinute));
+            if (minute != lastScheduleMinute)
+            {
+                lastScheduleMinute = minute;
+                CheckEvening(now);
+            }
+
+            bool fullscreen = Desktop.IsFullscreen(handle);
+            if (fullscreen && IsVisible)
+            {
+                if (expanded)
+                    ChangeExpansion();
+                Hide();
+            }
+            else if (!fullscreen && !IsVisible)
+            {
+                Show();
+            }
+
+            RefreshTimer();
             Position();
+            if (expanded || DateTime.UtcNow - lastMediaPoll >= TimeSpan.FromSeconds(3))
+                RefreshMedia();
         }
 
         private void Position()
@@ -179,11 +275,12 @@ namespace StillNotch
             if (expanded)
             {
                 RefreshTheme();
+                RefreshMedia();
                 controls.Visibility = Visibility.Visible;
+                toggle.Focus();
             }
             else
             {
-                toggle.Focus();
                 controls.Visibility = Visibility.Collapsed;
             }
 
@@ -206,6 +303,43 @@ namespace StillNotch
             }
         }
 
+        private void CheckEvening(DateTime now)
+        {
+            try
+            {
+                evening.Check(now);
+                RefreshEvening();
+                if (expanded)
+                    RefreshTheme();
+            }
+            catch (Exception)
+            {
+                RefreshEvening();
+                mode.Text = "Theme unavailable";
+            }
+        }
+
+        private void ToggleEvening()
+        {
+            try
+            {
+                evening.Toggle(DateTime.Now);
+                RefreshTheme();
+            }
+            catch (Exception)
+            {
+                mode.Text = "Theme unavailable";
+            }
+            RefreshEvening();
+        }
+
+        private void RefreshEvening()
+        {
+            string status = evening.Enabled ? "On" : "Off";
+            eveningButton.Content = "Evening mode  �  " + status + "  �  7 PM-7 AM";
+            eveningButton.Foreground = evening.Enabled ? Accent : Ink;
+        }
+
         private void RefreshTheme()
         {
             try { mode.Text = Theme.Current(); }
@@ -214,7 +348,7 @@ namespace StillNotch
 
         private void SetTheme(bool dark)
         {
-            try { Theme.Set(dark); RefreshTheme(); }
+            try { evening.ManualTheme(dark, DateTime.Now); RefreshTheme(); }
             catch (Exception) { mode.Text = "Could not apply"; }
         }
 
@@ -224,6 +358,83 @@ namespace StillNotch
             catch (Exception) { mode.Text = "Settings unavailable"; }
         }
 
+        private async void RefreshMedia()
+        {
+            if (mediaBusy || commandBusy)
+                return;
+
+            mediaBusy = true;
+            lastMediaPoll = DateTime.UtcNow;
+            try
+            {
+                track = await media.ReadAsync();
+                title.Text = track == null || string.IsNullOrWhiteSpace(track.Title) ? "No track detected" : track.Title;
+                title.ToolTip = track == null ? null : track.Title;
+                artist.Text = track == null || string.IsNullOrWhiteSpace(track.Artist) ? "Media controls" : track.Artist;
+                artist.ToolTip = track == null ? null : track.Artist;
+                play.Content = track != null && track.Playing ? "?" : "?";
+                RefreshPill();
+            }
+            finally { mediaBusy = false; }
+        }
+
+        private async void SendMedia(MediaAction action)
+        {
+            if (commandBusy)
+                return;
+
+            commandBusy = true;
+            try { await media.SendAsync(action); }
+            finally { commandBusy = false; }
+            RefreshMedia();
+        }
+
+        private void StartTimer(int minutes)
+        {
+            timerEnd = DateTime.UtcNow.AddMinutes(minutes);
+            timerDone = false;
+            RefreshTimer();
+        }
+
+        private void ClearTimer()
+        {
+            timerEnd = null;
+            timerDone = false;
+            RefreshTimer();
+        }
+
+        private void RefreshTimer()
+        {
+            if (timerEnd.HasValue && timerEnd.Value <= DateTime.UtcNow)
+            {
+                timerEnd = null;
+                timerDone = true;
+                System.Media.SystemSounds.Asterisk.Play();
+            }
+            timerText.Text = TimerDisplay();
+            clearTimer.IsEnabled = timerEnd.HasValue || timerDone;
+            clearTimer.Foreground = clearTimer.IsEnabled ? Ink : Muted;
+            RefreshPill();
+        }
+
+        private string TimerDisplay()
+        {
+            if (timerDone)
+                return "Timer done";
+            if (!timerEnd.HasValue)
+                return "";
+            var remaining = TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling((timerEnd.Value - DateTime.UtcNow).TotalSeconds)));
+            return remaining.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
+        }
+
+        private void RefreshPill()
+        {
+            string timer = TimerDisplay();
+            bool playing = track != null && track.Playing;
+            pillDot.Fill = timer.Length != 0 ? TimerAccent : playing ? Accent : Muted;
+            pillText.Text = timer.Length != 0 ? timer : DateTime.Now.ToString("h:mm tt", CultureInfo.CurrentCulture);
+        }
+
         private void UpdateClicked()
         {
             if (ready == null)
@@ -231,7 +442,6 @@ namespace StillNotch
                 Check(true);
                 return;
             }
-
             try
             {
                 ready.Start(true);
@@ -246,22 +456,29 @@ namespace StillNotch
 
         private async void Check(bool manual)
         {
-            if (checking || ready != null)
+            if (ready != null)
+                return;
+            if (manual)
+            {
+                updatePrompt = true;
+                update.Content = "Checking for updates.";
+            }
+            if (checking)
                 return;
 
             checking = true;
-            if (manual)
-                update.Content = "Checking for updates...";
             try
             {
                 ready = await System.Threading.Tasks.Task.Run(() => Updates.Download());
+                if (closing)
+                    return;
                 if (ready != null)
                 {
                     update.Content = "Restart to update";
                     update.ToolTip = "The update also installs when you quit";
                     update.Foreground = Accent;
                 }
-                else if (manual)
+                else if (updatePrompt)
                 {
                     update.Content = "Up to date";
                     update.ToolTip = "Version " + Program.Version.ToString(3);
@@ -269,17 +486,43 @@ namespace StillNotch
             }
             catch (Exception)
             {
-                if (manual)
-                    update.Content = "Unavailable � retry";
+                if (updatePrompt && !closing)
+                    update.Content = "Updates unavailable � retry";
             }
-            finally { checking = false; }
+            finally
+            {
+                checking = false;
+                updatePrompt = false;
+            }
         }
 
-        private static Button ActionRow(string text, Action action)
+        private static DockPanel Heading(string text, TextBlock status)
         {
-            var button = MakeButton(text + "  ?", action, Tile);
-            button.Height = 34;
-            button.Margin = new Thickness(0, 6, 0, 0);
+            var heading = new DockPanel { Margin = new Thickness(2, 7, 2, 4), Height = 20 };
+            DockPanel.SetDock(status, Dock.Right);
+            heading.Children.Add(status);
+            heading.Children.Add(Label(text, 13, Ink, FontWeights.SemiBold));
+            return heading;
+        }
+
+        private static UniformGrid Row(params Button[] buttons)
+        {
+            var row = new UniformGrid { Rows = 1, Columns = buttons.Length, Height = 32 };
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                buttons[i].Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0);
+                row.Children.Add(buttons[i]);
+            }
+            return row;
+        }
+
+        private static Button MediaButton(string glyph, string name, Action action)
+        {
+            var button = MakeButton(glyph, action, Clear);
+            button.FontFamily = new FontFamily("Segoe UI Symbol");
+            button.FontSize = 15;
+            button.ToolTip = name;
+            AutomationProperties.SetName(button, name);
             return button;
         }
 
@@ -288,18 +531,19 @@ namespace StillNotch
             var button = new Button
             {
                 Content = content, Background = background, Foreground = Ink,
-                FontSize = 12, FontWeight = FontWeights.SemiBold, Height = 34,
-                Cursor = Cursors.Hand, BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 0, 8, 0)
+                FontSize = 12, FontWeight = FontWeights.SemiBold, Height = 32,
+                Cursor = Cursors.Hand, Padding = new Thickness(8, 0, 8, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Center
             };
 
             var border = new FrameworkElementFactory(typeof(Border), "BackgroundBorder");
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
             border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
             border.SetValue(Border.BorderBrushProperty, Clear);
             border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
             var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-            presenter.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            presenter.SetValue(HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
             presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
             border.AppendChild(presenter);
             var template = new ControlTemplate(typeof(Button)) { VisualTree = border };

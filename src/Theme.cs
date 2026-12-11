@@ -12,27 +12,40 @@ namespace StillNotch
 
         internal static string Current()
         {
+            var values = Read();
+            bool apps = values.Item1 != 0;
+            bool system = values.Item2 != 0;
+            if (apps != system)
+                return "Mixed";
+            return apps ? "Light" : "Dark";
+        }
+
+        internal static Tuple<int?, int?> Read()
+        {
             using (var key = Registry.CurrentUser.OpenSubKey(Personalize))
             {
-                bool apps = key == null || !Equals(key.GetValue(Apps), 0);
-                bool system = key == null || !Equals(key.GetValue(SystemMode), 0);
-                if (apps != system)
-                    return "Mixed";
-                return apps ? "Light" : "Dark";
+                if (key == null)
+                    return Tuple.Create<int?, int?>(null, null);
+                return Tuple.Create(key.GetValue(Apps) as int?, key.GetValue(SystemMode) as int?);
             }
         }
 
         internal static void Set(bool dark)
         {
+            int value = dark ? 0 : 1;
+            Apply(value, value);
+        }
+
+        internal static void Apply(int? apps, int? system)
+        {
             using (var key = Registry.CurrentUser.CreateSubKey(Personalize))
             {
                 object oldApps = key.GetValue(Apps);
                 var oldKind = oldApps == null ? RegistryValueKind.None : key.GetValueKind(Apps);
-                int value = dark ? 0 : 1;
-                key.SetValue(Apps, value, RegistryValueKind.DWord);
+                Write(key, Apps, apps);
                 try
                 {
-                    key.SetValue(SystemMode, value, RegistryValueKind.DWord);
+                    Write(key, SystemMode, system);
                 }
                 catch
                 {
@@ -47,6 +60,14 @@ namespace StillNotch
             IntPtr result;
             SendMessageTimeout(new IntPtr(0xffff), 0x001a, IntPtr.Zero,
                 "ImmersiveColorSet", 0x0002, 100, out result);
+        }
+
+        private static void Write(RegistryKey key, string name, int? value)
+        {
+            if (value.HasValue)
+                key.SetValue(name, value.Value, RegistryValueKind.DWord);
+            else
+                key.DeleteValue(name, false);
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]

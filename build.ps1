@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf = Join-Path $framework 'WPF'
+$winMetadata = Join-Path $env:WINDIR 'System32\WinMetadata'
 $compiler = Join-Path $framework 'csc.exe'
 $executable = Join-Path (New-Item -ItemType Directory -Force -Path $OutDir).FullName 'StillNotch.exe'
 $generated = Join-Path $OutDir 'BuildInfo.g.cs'
@@ -38,6 +39,10 @@ $references = @(
     (Join-Path $wpf 'UIAutomationTypes.dll')
     (Join-Path $framework 'System.Web.Extensions.dll')
     (Join-Path $framework 'System.Xaml.dll')
+    (Join-Path $framework 'System.Runtime.dll')
+    (Join-Path $framework 'System.Runtime.WindowsRuntime.dll')
+    (Join-Path $winMetadata 'Windows.Foundation.winmd')
+    (Join-Path $winMetadata 'Windows.Media.winmd')
 )
 $sources = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs').FullName
 try {
