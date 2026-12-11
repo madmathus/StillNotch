@@ -36,7 +36,8 @@ Write-Output 'ZIP and current weather parsing passed.'
 if ($Live) {
     $directory = Join-Path ([IO.Path]::GetTempPath()) ('StillNotch-weather-' + [Guid]::NewGuid())
     try {
-        $service = $weather.GetConstructor($instance, $null, [type[]]@([string]), $null).Invoke(@($directory))
+        $service = $weather.GetConstructor($instance, $null, [type[]]@([string]), $null).Invoke(
+            [object[]]@($directory.PSObject.BaseObject))
         $reading = $weather.GetMethod('Read', $instance).Invoke($service, @('90210'))
         $place = $reading.GetType().GetField('Place', $instance).GetValue($reading)
         if ($place -ne 'Beverly Hills') { throw 'The live weather lookup returned the wrong place.' }
@@ -54,4 +55,5 @@ if ($Live) {
         if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory }
     }
 }
+
 
