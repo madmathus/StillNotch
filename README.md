@@ -6,6 +6,7 @@ StillNotch is a compact Windows 11 desktop overlay. Click the clock pill or pres
 - **Appearance** switches Windows and supported apps between dark and light mode and refreshes the primary and secondary taskbars. The Night light switch controls the Windows setting directly on supported configurations. Brightness adjusts the display with the notch when its hardware exposes brightness control. Volume adjusts the default Windows playback device.
 - **Weather** has a separate widget in the lower-right corner of the main display. Click it for three days of conditions, highs, lows, and rain chances. Enter a US ZIP code for local conditions. StillNotch saves the ZIP on the PC and sends it to [Zippopotam.us](https://www.zippopotam.us/) to find approximate coordinates. It sends those coordinates to [Open-Meteo](https://open-meteo.com/) for weather. The widget refreshes a saved ZIP every 20 minutes while visible.
 - **Quick timer** offers 5, 15, and 25 minutes. The countdown takes the place of the clock and plays a Windows sound when it ends.
+- **Macro power saver** temporarily switches to the existing Windows Power saver plan and prevents automatic sleep while it is on. Windows still manages the display timeout. Turn the mode off or quit StillNotch to restore the previous plan. If the app closes unexpectedly, the next launch attempts recovery. Roblox and macro tools keep running as usual.
 
 ## Run it
 

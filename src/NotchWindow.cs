@@ -19,7 +19,7 @@ namespace StillNotch
         private const double SmallWidth = 154;
         private const double LargeWidth = 352;
         private const double SmallHeight = 38;
-        private const double LargeHeight = 407;
+        private const double LargeHeight = 444;
 
         private static readonly Brush Ink = ColorBrush("#F4F4F1");
         private static readonly Brush Muted = ColorBrush("#B1B1BB");
@@ -53,6 +53,8 @@ namespace StillNotch
         private readonly TextBlock nightStatus;
         private readonly TextBlock timerText;
         private readonly Button clearTimer;
+        private readonly Button macroButton;
+        private readonly MacroPower macroPower;
         private readonly Button update;
         private readonly DispatcherTimer heartbeat;
         private readonly DispatcherTimer checkTimer;
@@ -84,6 +86,9 @@ namespace StillNotch
         internal NotchWindow(bool performanceCheck)
         {
             this.performanceCheck = performanceCheck;
+            if (!performanceCheck)
+                macroPower = new MacroPower(System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StillNotch"));
             Title = "StillNotch";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -210,6 +215,11 @@ namespace StillNotch
             AutomationProperties.SetName(nightLight, "Night light");
             controls.Children.Add(nightLight);
 
+            macroButton = MakeButton("", ToggleMacroPower, Tile);
+            macroButton.Margin = new Thickness(0, 5, 0, 0);
+            controls.Children.Add(macroButton);
+            ShowMacroPower(null);
+
             timerText = Label("", 12, TimerAccent, FontWeights.SemiBold);
             controls.Children.Add(Heading("Quick timer", timerText));
             clearTimer = MakeButton("Clear", ClearTimer, Clear);
@@ -255,6 +265,8 @@ namespace StillNotch
                 heartbeat.Start();
                 if (!performanceCheck)
                 {
+                    try { macroPower.Recover(); }
+                    catch (Exception) { ShowMacroPower("Previous power plan could not be restored."); }
                     checkTimer.Start();
                     Check(false);
                     Task.Run(() => Theme.RefreshTaskbars());
@@ -284,6 +296,11 @@ namespace StillNotch
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
+            if (macroPower != null && macroPower.Enabled)
+            {
+                try { macroPower.Disable(); }
+                catch (Exception) { }
+            }
             if (ready != null)
             {
                 try { ready.Start(false); }
@@ -291,6 +308,35 @@ namespace StillNotch
             }
             closing = true;
             base.OnClosing(e);
+        }
+
+        private void ToggleMacroPower()
+        {
+            if (macroPower == null)
+                return;
+            try
+            {
+                if (macroPower.Enabled)
+                    macroPower.Disable();
+                else
+                    macroPower.Enable();
+                ShowMacroPower(null);
+            }
+            catch (Exception ex)
+            {
+                ShowMacroPower(ex is System.ComponentModel.Win32Exception
+                    ? "Windows could not switch power plans. Check that Power saver is available."
+                    : "Windows could not complete the power change.");
+            }
+        }
+
+        private void ShowMacroPower(string error)
+        {
+            bool enabled = macroPower != null && macroPower.Enabled;
+            macroButton.Content = "Macro power saver  �  " + (error != null ? "Check settings" : enabled ? "On" : "Off");
+            macroButton.Foreground = error != null ? TimerAccent : enabled ? Accent : Ink;
+            macroButton.ToolTip = error ??
+                "Use the Windows Power saver plan and prevent automatic sleep while your macro runs. Turn it off to restore your prior plan.";
         }
 
         private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
